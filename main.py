@@ -1,5 +1,6 @@
 import pygame
 
+from audio import GameAudio
 from controller import GameController
 from model import GameModel
 from settings import HEIGHT, WIDTH
@@ -13,7 +14,8 @@ def main():
 
     model = GameModel()
     view = GameView(screen)
-    controller = GameController(model, view)
+    audio = GameAudio()
+    controller = GameController(model, view, audio)
 
     try:
         controller.run()

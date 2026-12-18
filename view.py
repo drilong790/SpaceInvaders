@@ -1,3 +1,4 @@
+import math
 import random
 
 import pygame
@@ -19,95 +20,298 @@ from settings import (
 class GameView:
     def __init__(self, screen):
         self.screen = screen
-        self.small_font = pygame.font.Font(None, 30)
-        self.large_font = pygame.font.Font(None, 76)
-        self.title_font = pygame.font.Font(None, 44)
+        self.small_font = pygame.font.Font(None, 27)
+        self.body_font = pygame.font.Font(None, 32)
+        self.title_font = pygame.font.Font(None, 48)
+        self.large_font = pygame.font.Font(None, 78)
         self.stars = [
-            (random.randrange(WIDTH), random.randrange(HEIGHT), random.choice((1, 1, 2)))
-            for _ in range(90)
+            [random.randrange(WIDTH), random.randrange(HEIGHT), random.choice((1, 1, 2)), random.randrange(18, 60)]
+            for _ in range(110)
         ]
+        self.last_elapsed = 0
 
-    def _draw_centered(self, text, font, color, y):
+    def _text(self, text, font, color, position, centered=False):
         surface = font.render(text, True, color)
-        self.screen.blit(surface, surface.get_rect(center=(WIDTH // 2, y)))
+        rect = surface.get_rect()
+        if centered:
+            rect.center = position
+        else:
+            rect.topleft = position
+        self.screen.blit(surface, rect)
+        return rect
 
-    def _draw_player(self, player):
+    def _draw_background(self, model):
+        self.screen.fill(BACKGROUND)
+        dt = max(0, min(0.05, model.elapsed - self.last_elapsed))
+        self.last_elapsed = model.elapsed
+        for star in self.stars:
+            star[1] = (star[1] + star[3] * dt) % HEIGHT
+            pulse = 0.65 + 0.35 * math.sin(model.elapsed * 2 + star[0])
+            shade = round(95 + 95 * pulse)
+            pygame.draw.circle(
+                self.screen,
+                (shade // 2, min(220, shade // 2 + 20), shade),
+                (star[0], round(star[1])),
+                star[2],
+            )
+        for offset in range(3):
+            y = int((model.elapsed * (14 + offset * 8) + offset * 245) % HEIGHT)
+            pygame.draw.line(self.screen, (16, 29, 54), (0, y), (WIDTH, y), 1)
+
+    def _draw_player(self, player, elapsed):
+        if player.invulnerable > 0 and int(elapsed * 18) % 2:
+            return
         x, y = player.rect.centerx, player.rect.centery
-        points = [
-            (x, y - 20),
-            (x - 24, y + 15),
-            (x - 12, y + 11),
-            (x - 7, y + 17),
-            (x + 7, y + 17),
-            (x + 12, y + 11),
-            (x + 24, y + 15),
-        ]
-        pygame.draw.polygon(self.screen, CYAN, points)
+        if "shield" in player.effects:
+            pygame.draw.circle(self.screen, (65, 160, 230), (x, y), 32, 2)
+        pygame.draw.polygon(
+            self.screen,
+            CYAN,
+            [
+                (x, y - 20),
+                (x - 24, y + 15),
+                (x - 12, y + 11),
+                (x - 7, y + 17),
+                (x + 7, y + 17),
+                (x + 12, y + 11),
+                (x + 24, y + 15),
+            ],
+        )
         pygame.draw.rect(self.screen, WHITE, (x - 4, y - 3, 8, 9))
+        flame = 8 + int(5 * math.sin(elapsed * 22))
+        pygame.draw.polygon(
+            self.screen, (255, 145, 75), [(x - 7, y + 15), (x, y + 15 + flame), (x + 7, y + 15)]
+        )
 
-    def _draw_invader(self, invader, animation_frame):
-        color = (GREEN, PINK, YELLOW)[invader.row % 3]
-        pixel_size = 4
-        for row, line in enumerate(ALIEN_FRAMES[animation_frame]):
+    def _draw_enemy(self, enemy):
+        color = enemy.color
+        if enemy.kind == "tank":
+            pygame.draw.rect(self.screen, (100, 71, 23), enemy.rect.inflate(6, 6), border_radius=5)
+        if enemy.kind == "elite":
+            pygame.draw.circle(self.screen, (110, 30, 70), enemy.rect.center, 21, 2)
+        if enemy.kind == "fast":
+            pygame.draw.polygon(
+                self.screen,
+                (45, 155, 175),
+                [(enemy.rect.left, enemy.rect.centery), (enemy.rect.left - 7, enemy.rect.top + 5), (enemy.rect.left - 4, enemy.rect.bottom - 4)],
+            )
+        frame = ALIEN_FRAMES[enemy.animation_frame]
+        for row, line in enumerate(frame):
             for column, pixel in enumerate(line):
                 if pixel == "1":
                     rect = pygame.Rect(
-                        invader.rect.x + column * pixel_size,
-                        invader.rect.y + row * pixel_size,
-                        pixel_size - 1,
-                        pixel_size - 1,
+                        enemy.rect.x + column * 4,
+                        enemy.rect.y + row * 4,
+                        3,
+                        3,
                     )
                     pygame.draw.rect(self.screen, color, rect)
+        if enemy.health > 1:
+            pygame.draw.rect(self.screen, (55, 55, 70), (enemy.rect.x, enemy.rect.y - 5, 32, 3))
+            pygame.draw.rect(
+                self.screen,
+                YELLOW,
+                (enemy.rect.x, enemy.rect.y - 5, round(32 * enemy.health / enemy.max_health), 3),
+            )
+
+    def _draw_boss(self, boss):
+        x, y, width, height = boss.rect
+        color = (190, 55, 110) if boss.phase == 3 else (135, 65, 190) if boss.phase == 2 else (95, 85, 200)
+        pulse = int(10 * math.sin(boss.age * 8))
+        points = [
+            (x + width // 2, y - 8 - pulse),
+            (x + width, y + 22),
+            (x + width - 18, y + height - 12),
+            (x + width // 2, y + height),
+            (x + 18, y + height - 12),
+            (x, y + 22),
+        ]
+        pygame.draw.polygon(self.screen, (65, 28, 100), points)
+        pygame.draw.polygon(self.screen, color, points, 4)
+        pygame.draw.polygon(
+            self.screen, (245, 90, 155), [(x + 26, y + 31), (x + width - 26, y + 31), (x + width // 2, y + 65)]
+        )
+        for eye_x in (x + 44, x + width - 44):
+            pygame.draw.circle(self.screen, YELLOW, (eye_x, y + 39), 8 + boss.animation_frame * 2)
+        bar = pygame.Rect(WIDTH // 2 - 210, 34, 420, 14)
+        pygame.draw.rect(self.screen, (65, 35, 57), bar, border_radius=6)
+        fill_width = round(bar.width * max(0, boss.health) / boss.max_health)
+        if fill_width:
+            pygame.draw.rect(self.screen, PINK, (bar.x, bar.y, fill_width, bar.height), border_radius=6)
+        pygame.draw.rect(self.screen, WHITE, bar, 1, border_radius=6)
+        self._text(f"ALIEN COMMANDER  /  PHASE {boss.phase}", self.small_font, WHITE, (WIDTH // 2, 20), True)
 
     def _draw_hud(self, model):
         pygame.draw.line(self.screen, (40, 65, 92), (0, HEIGHT - 28), (WIDTH, HEIGHT - 28), 1)
-        self.screen.blit(
-            self.small_font.render(f"SCORE  {model.score:05}", True, WHITE), (24, 20)
+        self._text(f"SCORE  {model.score:06}", self.small_font, WHITE, (24, 17))
+        self._text(f"BEST  {model.high_score:06}", self.small_font, (150, 177, 205), (24, 43))
+        self._text(f"WAVE  {model.wave:02}/10", self.small_font, CYAN, (WIDTH // 2, 24), True)
+        self._text(f"LIVES  {model.lives}", self.small_font, WHITE, (WIDTH - 126, 17))
+        health_box = pygame.Rect(WIDTH - 170, 45, 145, 11)
+        pygame.draw.rect(self.screen, (55, 42, 60), health_box, border_radius=5)
+        health_color = GREEN if model.player.health > 35 else PINK
+        if model.player.health > 0:
+            pygame.draw.rect(
+                self.screen,
+                health_color,
+                (health_box.x, health_box.y, round(health_box.width * model.player.health / 100), health_box.height),
+                border_radius=5,
+            )
+        self._text("HULL", self.small_font, WHITE, (WIDTH - 215, 42))
+        active = []
+        labels = {
+            "rapid_fire": "RAPID",
+            "double_shot": "DOUBLE",
+            "shield": "SHIELD",
+        }
+        active.extend(f"{labels[name]} {duration:.0f}s" for name, duration in model.player.effects.items())
+        if model.player.laser_ammo:
+            active.append(f"LASER x{model.player.laser_ammo}")
+        if active:
+            self._text("   ".join(active), self.small_font, YELLOW, (WIDTH // 2, 55), True)
+        if model.combo >= 2:
+            self._text(f"COMBO x{model.multiplier}", self.small_font, YELLOW, (WIDTH // 2, HEIGHT - 50), True)
+
+    def _draw_game(self, model):
+        for block in model.barrier_blocks:
+            pygame.draw.rect(self.screen, GREEN, block)
+        for explosion in model.explosions:
+            progress = min(1, explosion.timer / explosion.duration)
+            radius = max(2, round(explosion.size * progress))
+            intensity = round(255 * (1 - progress))
+            color = (255, max(55, intensity // 2), max(35, intensity // 3))
+            for ring in range(3):
+                ring_radius = max(2, radius - ring * 7)
+                pygame.draw.circle(self.screen, color, (explosion.x, explosion.y), ring_radius, 2)
+        for enemy in model.invaders:
+            if enemy.alive:
+                self._draw_enemy(enemy)
+        for powerup in model.powerups:
+            color, symbol = {
+                "rapid_fire": (CYAN, "R"),
+                "double_shot": (GREEN, "2"),
+                "shield": (YELLOW, "S"),
+                "health": (PINK, "+"),
+                "laser": (WHITE, "L"),
+            }[powerup.kind]
+            glow = 2 + round(2 * (1 + math.sin(powerup.phase)))
+            pygame.draw.circle(self.screen, color, powerup.rect.center, 13 + glow, 1)
+            pygame.draw.circle(self.screen, color, powerup.rect.center, 10)
+            self._text(symbol, self.small_font, BACKGROUND, powerup.rect.center, True)
+        for bullet in model.player_bullets + model.enemy_bullets:
+            pygame.draw.rect(self.screen, bullet.color, bullet.rect, border_radius=4)
+            if bullet.speed < 0 and bullet.rect.height > 20:
+                pygame.draw.rect(self.screen, (255, 255, 190), bullet.rect, 2, border_radius=4)
+        if model.boss:
+            self._draw_boss(model.boss)
+        self._draw_player(model.player, model.elapsed)
+        self._draw_hud(model)
+
+    def _draw_menu(self, model):
+        self._text("SPACE", self.large_font, CYAN, (WIDTH // 2, 155), True)
+        self._text("INVADERS", self.large_font, WHITE, (WIDTH // 2, 220), True)
+        self._text("DEFEND THE PLANET  •  SURVIVE THE WAVES", self.small_font, (155, 181, 215), (WIDTH // 2, 274), True)
+        for index, item in enumerate(GameModel.MENU_ITEMS):
+            y = 347 + index * 52
+            selected = index == model.menu_index
+            color = CYAN if selected else WHITE
+            rect = pygame.Rect(WIDTH // 2 - 160, y - 21, 320, 42)
+            if selected:
+                pygame.draw.rect(self.screen, (15, 47, 70), rect, border_radius=8)
+                pygame.draw.rect(self.screen, (45, 135, 155), rect, 1, border_radius=8)
+                self._text("›", self.body_font, CYAN, (rect.x + 24, y), True)
+            self._text(item, self.body_font, color, (WIDTH // 2, y), True)
+        self._text("↑ / ↓ SELECT     ENTER CONFIRM", self.small_font, (150, 170, 195), (WIDTH // 2, 628), True)
+
+    def _draw_settings(self, model):
+        self._text("SETTINGS", self.large_font, CYAN, (WIDTH // 2, 165), True)
+        settings = (
+            ("Music volume", model.music_volume),
+            ("Sound effects", model.sfx_volume),
         )
-        self.screen.blit(
-            self.small_font.render(f"WAVE  {model.wave}", True, CYAN), (WIDTH // 2 - 55, 20)
+        for index, (label, volume) in enumerate(settings):
+            y = 300 + index * 95
+            color = YELLOW if model.settings_index == index else WHITE
+            self._text(label, self.body_font, color, (WIDTH // 2 - 210, y), True)
+            bar = pygame.Rect(WIDTH // 2 - 90, y + 30, 260, 16)
+            pygame.draw.rect(self.screen, (47, 60, 82), bar, border_radius=8)
+            if volume:
+                pygame.draw.rect(
+                    self.screen, CYAN, (bar.x, bar.y, round(bar.width * volume), bar.height), border_radius=8
+                )
+            self._text(f"{round(volume * 100)}%", self.small_font, WHITE, (bar.right + 18, y + 24))
+        self._text("↑ / ↓ CHOOSE     ← / → ADJUST     ESC BACK", self.small_font, (150, 170, 195), (WIDTH // 2, 570), True)
+
+    def _draw_leaderboard(self, model):
+        self._text("HIGH SCORES", self.large_font, CYAN, (WIDTH // 2, 145), True)
+        if not model.high_scores:
+            self._text("No records yet. Be the first pilot!", self.body_font, WHITE, (WIDTH // 2, 310), True)
+        for index, record in enumerate(model.high_scores):
+            y = 225 + index * 34
+            color = YELLOW if index == 0 else WHITE
+            self._text(f"{index + 1:02}.  {record['name']}", self.small_font, color, (WIDTH // 2 - 160, y))
+            self._text(f"{record['score']:06}", self.small_font, color, (WIDTH // 2 + 120, y))
+        self._text("ESC / ENTER BACK", self.small_font, (150, 170, 195), (WIDTH // 2, 620), True)
+
+    def _draw_how_to_play(self):
+        self._text("HOW TO PLAY", self.large_font, CYAN, (WIDTH // 2, 130), True)
+        lines = (
+            "Move: A / D or LEFT / RIGHT",
+            "Fire: SPACE       Pause / resume: ESC or P",
+            "Destroy formations, dodge enemy fire, and protect your hull.",
+            "Collect power-ups: rapid fire, double shot, shield, health, laser.",
+            "Build combos for up to a x5 score multiplier.",
+            "Every fifth wave ends with an alien commander boss.",
+            "Defeat the wave 10 boss to win.",
         )
-        self.screen.blit(
-            self.small_font.render(f"LIVES  {model.lives}", True, WHITE), (WIDTH - 130, 20)
-        )
+        for index, line in enumerate(lines):
+            self._text(line, self.body_font if index < 2 else self.small_font, WHITE, (WIDTH // 2, 250 + index * 48), True)
+        self._text("ESC / ENTER BACK", self.small_font, (150, 170, 195), (WIDTH // 2, 620), True)
+
+    def _draw_overlay(self, title, subtitle, color):
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((3, 6, 18, 195))
+        self.screen.blit(overlay, (0, 0))
+        self._text(title, self.large_font, color, (WIDTH // 2, HEIGHT // 2 - 35), True)
+        self._text(subtitle, self.body_font, WHITE, (WIDTH // 2, HEIGHT // 2 + 25), True)
 
     def draw(self, model):
-        self.screen.fill(BACKGROUND)
-        for x, y, size in self.stars:
-            pygame.draw.circle(self.screen, (95, 115, 150), (x, y), size)
-
-        if model.state in (GameModel.PLAYING, GameModel.PAUSED, GameModel.GAME_OVER):
-            for block in model.barrier_blocks:
-                pygame.draw.rect(self.screen, GREEN, block)
-            for invader in model.invaders:
-                if invader.alive:
-                    self._draw_invader(invader, model.animation_frame)
-            for bullet in model.player_bullets + model.enemy_bullets:
-                pygame.draw.rect(self.screen, bullet.color, bullet.rect, border_radius=3)
-            self._draw_player(model.player)
-            self._draw_hud(model)
+        self._draw_background(model)
+        if model.state in (
+            GameModel.PLAYING,
+            GameModel.PAUSED,
+            GameModel.GAME_OVER,
+            GameModel.WAVE_COMPLETED,
+            GameModel.BOSS_BATTLE,
+            GameModel.VICTORY,
+        ):
+            self._draw_game(model)
 
         if model.state == GameModel.MENU:
-            self._draw_centered("SPACE INVADERS", self.large_font, CYAN, 250)
-            self._draw_centered(
-                "Defend the planet from the incoming fleet", self.small_font, WHITE, 315
-            )
-            self._draw_centered("Press ENTER or SPACE to start", self.title_font, GREEN, 405)
-            self._draw_centered(
-                "Move: A / D or arrow keys    Shoot: SPACE    Pause: P",
-                self.small_font,
-                WHITE,
-                475,
-            )
+            self._draw_menu(model)
+        elif model.state == GameModel.SETTINGS:
+            self._draw_settings(model)
+        elif model.state == GameModel.HIGH_SCORES:
+            self._draw_leaderboard(model)
+        elif model.state == GameModel.HOW_TO_PLAY:
+            self._draw_how_to_play()
         elif model.state == GameModel.PAUSED:
-            self._draw_centered("PAUSED", self.large_font, YELLOW, HEIGHT // 2 - 10)
-            self._draw_centered("Press P to continue", self.small_font, WHITE, HEIGHT // 2 + 42)
+            self._draw_overlay("PAUSED", "ESC / P TO RESUME     ENTER TO MENU", YELLOW)
+        elif model.state == GameModel.WAVE_COMPLETED:
+            self._draw_overlay(f"WAVE {model.wave - 1} CLEAR", f"GET READY FOR WAVE {model.wave}", CYAN)
         elif model.state == GameModel.GAME_OVER:
+            self._draw_overlay("GAME OVER", f"SCORE {model.score:06}     R RESTART     ENTER SAVE SCORE", PINK)
+            prompt = "ENTER NAME: " + (model.player_name or "_")
+            self._text(prompt, self.body_font, WHITE, (WIDTH // 2, HEIGHT // 2 + 88), True)
+            if model.score_saved:
+                self._text("RECORD SAVED  •  ESC FOR MENU", self.small_font, GREEN, (WIDTH // 2, HEIGHT // 2 + 128), True)
+        elif model.state == GameModel.VICTORY:
+            self._draw_overlay("VICTORY", f"ALL 10 WAVES CLEARED  •  SCORE {model.score:06}", CYAN)
+            self._text("ENTER NAME AND SAVE YOUR RECORD", self.body_font, WHITE, (WIDTH // 2, HEIGHT // 2 + 80), True)
+            self._text("ENTER SAVE  •  ESC MENU", self.small_font, GREEN, (WIDTH // 2, HEIGHT // 2 + 122), True)
+            self._text("NAME: " + (model.player_name or "_"), self.small_font, YELLOW, (WIDTH // 2, HEIGHT // 2 + 155), True)
+
+        if model.transition_alpha:
             overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            overlay.fill((3, 6, 18, 190))
+            overlay.fill((2, 4, 14, model.transition_alpha))
             self.screen.blit(overlay, (0, 0))
-            self._draw_centered("GAME OVER", self.large_font, PINK, HEIGHT // 2 - 55)
-            self._draw_centered(
-                f"Final score: {model.score}", self.title_font, WHITE, HEIGHT // 2 + 5
-            )
-            self._draw_centered("Press R to play again", self.small_font, CYAN, HEIGHT // 2 + 58)

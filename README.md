@@ -1,25 +1,31 @@
 # Space Invaders
 
-Lojë arcade e ndërtuar me Python dhe Pygame.
+A Python and Pygame arcade shooter organized using MVC:
 
-Kodi është i organizuar sipas MVC:
-- `model.py` — gjendja, objektet dhe rregullat e lojës
-- `view.py` — vizatimi i lojës
-- `controller.py` — tastiera dhe cikli i lojës
-- `main.py` — nisja e aplikacionit
+- `model.py` — game state, enemies, waves, collisions, and local score records
+- `view.py` — animated backgrounds, menus, HUD, and game rendering
+- `controller.py` — keyboard input and the game loop
+- `audio.py` — generated menu, gameplay, and boss music and sound effects
+- `main.py` — application startup
 
-## Nisja
+## Run
 
 ```bash
 python3 -m pip install -r requirements.txt
 python3 main.py
 ```
 
-## Kontrollet
+## Controls
 
-- `Enter` ose `Space` — nis lojën
-- `A` / `D` ose shigjetat majtas/djathtas — lëviz anijen
-- `Space` — gjuaj
-- `P` — ndalo/vazhdo lojën
-- `R` — luaj përsëri pas humbjes
-- `Esc` — mbyll lojën
+- `Up` / `Down` — navigate menus
+- `Enter` — confirm menu selection or save a score
+- `A` / `D` or `Left` / `Right` — move the ship
+- `Space` — shoot
+- `Esc` or `P` — pause/resume during gameplay
+- `Esc` — return to the menu from secondary screens
+- `R` — restart after game over (when no name has been entered)
+
+The game has four enemy types, timed power-ups, ten increasingly difficult waves,
+bosses on waves 5 and 10, combo scoring, and a top-ten leaderboard. High scores are
+stored in `high_scores.json` beside `model.py`. Music and sound effect volumes are
+adjustable in Settings.
