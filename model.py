@@ -1,4 +1,5 @@
 import json
+import math
 import random
 from pathlib import Path
 
@@ -23,7 +24,9 @@ class Player:
         self.rect = pygame.Rect(WIDTH // 2 - 24, HEIGHT - 78, 48, 34)
         self.speed = 430
         self.shot_cooldown = 0
+        self.shot_interval = 0.28
         self.health = 100
+        self.max_health = 100
         self.invulnerable = 0
         self.effects = {}
         self.laser_ammo = 0
@@ -39,7 +42,11 @@ class Player:
         self.rect.clamp_ip(pygame.Rect(16, 0, WIDTH - 32, HEIGHT))
 
     def shoot(self):
-        self.shot_cooldown = 0.11 if "rapid_fire" in self.effects else 0.28
+        self.shot_cooldown = (
+            max(0.08, self.shot_interval * 0.4)
+            if "rapid_fire" in self.effects
+            else self.shot_interval
+        )
         if self.laser_ammo:
             self.laser_ammo -= 1
             return [Bullet(self.rect.centerx, self.rect.top - 10, -850, YELLOW, 4, 12, 42)]
@@ -57,6 +64,7 @@ class Enemy:
         "fast": {"health": 1, "speed": 1.65, "points": 20, "color": (70, 235, 225)},
         "tank": {"health": 4, "speed": 0.65, "points": 35, "color": (255, 220, 100)},
         "elite": {"health": 2, "speed": 1.15, "points": 50, "color": (255, 105, 150)},
+        "sniper": {"health": 2, "speed": 0.95, "points": 35, "color": (185, 125, 255)},
     }
 
     def __init__(self, x, y, row, column, kind="basic", wave=1):
@@ -98,6 +106,8 @@ def create_invaders(wave):
                 kind = "tank"
             if wave >= 4 and row == rows - 1 and column % 4 == 1:
                 kind = "elite"
+            if wave >= 3 and kind == "basic" and (column * 2 + row + wave) % 11 == 0:
+                kind = "sniper"
             enemies.append(
                 Enemy(left + column * 56, 95 + row * 46, row, column, kind, wave)
             )
@@ -157,6 +167,29 @@ class Explosion:
         self.timer += dt
 
 
+class Particle:
+    def __init__(self, x, y, color, speed=190, angle=None, size=3, duration=0.55):
+        if angle is None:
+            angle = random.uniform(0, 360)
+        radians = math.radians(angle)
+        velocity = random.uniform(speed * 0.35, speed)
+        self.x = x
+        self.y = y
+        self.vx = math.cos(radians) * velocity
+        self.vy = math.sin(radians) * velocity
+        self.color = color
+        self.size = size
+        self.timer = 0
+        self.duration = duration
+
+    def update(self, dt):
+        self.timer += dt
+        self.x += round(self.vx * dt)
+        self.y += round(self.vy * dt)
+        self.vx *= 0.985
+        self.vy = self.vy * 0.985 + 34 * dt
+
+
 class Boss:
     def __init__(self, wave):
         self.rect = pygame.Rect(WIDTH // 2 - 90, 85, 180, 90)
@@ -190,6 +223,7 @@ class GameModel:
     PAUSED = "paused"
     WAVE_COMPLETED = "wave_completed"
     BOSS_BATTLE = "boss_battle"
+    UPGRADES = "upgrades"
     GAME_OVER = "game_over"
     VICTORY = "victory"
     SETTINGS = "settings"
@@ -219,6 +253,8 @@ class GameModel:
         self.combo_timer = 0
         self.multiplier = 1
         self.sound_events = []
+        self.upgrade_levels = {"weapon": 0, "engine": 0, "hull": 0}
+        self.upgrade_index = 0
         self._reset_round()
 
     @property
@@ -263,11 +299,19 @@ class GameModel:
 
     def _reset_round(self):
         self.player = Player()
+        self.player.speed += self.upgrade_levels["engine"] * 35
+        self.player.shot_interval = max(0.14, 0.28 - self.upgrade_levels["weapon"] * 0.035)
+        self.player.max_health += self.upgrade_levels["hull"] * 20
+        self.player.health = self.player.max_health
         self.invaders = create_invaders(self.wave)
         self.player_bullets = []
         self.enemy_bullets = []
         self.powerups = []
         self.explosions = []
+        self.particles = []
+        self.screen_shake = 0
+        self.damage_flash = 0
+        self.boss_flash = 0
         self.barrier_blocks = create_barriers()
         self.boss = None
         self.invader_direction = 1
@@ -279,6 +323,7 @@ class GameModel:
         self.score = 0
         self.lives = 3
         self.wave = 1
+        self.upgrade_levels = {"weapon": 0, "engine": 0, "hull": 0}
         self.combo = 0
         self.combo_timer = 0
         self.multiplier = 1
@@ -286,6 +331,17 @@ class GameModel:
         self.player_name = ""
         self._reset_round()
         self._set_state(self.PLAYING)
+
+    def choose_upgrade(self, upgrade):
+        if self.state != self.UPGRADES or upgrade not in self.upgrade_levels:
+            return False
+        if self.upgrade_levels[upgrade] >= 5:
+            return False
+        self.upgrade_levels[upgrade] += 1
+        self._reset_round()
+        self._set_state(self.PLAYING)
+        self.sound_events.append("powerup")
+        return True
 
     def toggle_pause(self):
         if self.state in (self.PLAYING, self.BOSS_BATTLE):
@@ -331,6 +387,8 @@ class GameModel:
             return
         self.invader_step_timer += dt
         base_delay = max(0.075, 0.5 - (self.wave - 1) * 0.035)
+        remaining_ratio = len(alive) / max(1, len(self.invaders))
+        base_delay *= max(0.42, remaining_ratio)
         if self.invader_step_timer < base_delay:
             return
         self.invader_step_timer -= base_delay
@@ -358,9 +416,17 @@ class GameModel:
             if shooter.kind == "elite":
                 speed += 90
                 color = YELLOW
-            self.enemy_bullets.append(
-                Bullet(shooter.rect.centerx, shooter.rect.bottom, speed, color, 1, 7, 16)
-            )
+            bullet = Bullet(shooter.rect.centerx, shooter.rect.bottom, speed, color, 1, 7, 16)
+            if shooter.kind == "sniper":
+                horizontal_distance = self.player.rect.centerx - shooter.rect.centerx
+                vertical_distance = max(1, self.player.rect.top - shooter.rect.bottom)
+                bullet.horizontal_speed = max(
+                    -170,
+                    min(170, horizontal_distance / vertical_distance * speed),
+                )
+                bullet.color = (185, 125, 255)
+                bullet.rect.width = 9
+            self.enemy_bullets.append(bullet)
         self.enemy_shot_timer = random.uniform(
             max(0.28, 1.25 - self.wave * 0.055),
             max(0.45, 1.8 - self.wave * 0.065),
@@ -401,9 +467,17 @@ class GameModel:
             self.player.effects[effects[powerup.kind]] = 10
         elif powerup.kind == "health":
             self.lives = min(5, self.lives + 1)
-            self.player.health = 100
+            self.player.health = self.player.max_health
         elif powerup.kind == "laser":
             self.player.laser_ammo += 3
+        self._spawn_particles(
+            powerup.rect.centerx,
+            powerup.rect.centery,
+            YELLOW,
+            count=20,
+            speed=180,
+            size=4,
+        )
         self.sound_events.append("powerup")
 
     def _damage_player(self, damage=34):
@@ -411,16 +485,41 @@ class GameModel:
             return
         self.player.health -= damage
         self.player.invulnerable = 0.55
+        self.damage_flash = 0.18
+        self.screen_shake = 7
+        self._spawn_particles(
+            self.player.rect.centerx,
+            self.player.rect.centery,
+            PINK,
+            count=18,
+            speed=260,
+            size=3,
+        )
         if self.player.health <= 0:
             self.lives -= 1
             if self.lives <= 0:
                 self._game_over()
             else:
-                self.player.health = 100
+                self.player.health = self.player.max_health
+
+    def _spawn_particles(self, x, y, color, count=12, speed=190, size=3):
+        for _ in range(count):
+            self.particles.append(
+                Particle(x, y, color, speed=speed, size=size, duration=random.uniform(0.35, 0.7))
+            )
 
     def _destroy_enemy(self, enemy):
         enemy.alive = False
         self.explosions.append(Explosion(*enemy.rect.center))
+        self._spawn_particles(
+            enemy.rect.centerx,
+            enemy.rect.centery,
+            enemy.color,
+            count=14 if enemy.kind != "tank" else 22,
+            speed=220,
+            size=4,
+        )
+        self.screen_shake = min(5, self.screen_shake + (2 if enemy.kind != "tank" else 4))
         self.combo += 1
         self.combo_timer = 2.2
         self.multiplier = min(5, 1 + self.combo // 4)
@@ -460,6 +559,16 @@ class GameModel:
                 self.player_bullets.remove(bullet)
             elif bullet.rect.colliderect(self.boss.rect):
                 self.boss.health -= bullet.damage
+                self.boss_flash = 0.08
+                self.screen_shake = 3
+                self._spawn_particles(
+                    bullet.rect.centerx,
+                    bullet.rect.centery,
+                    YELLOW,
+                    count=5,
+                    speed=150,
+                    size=2,
+                )
                 self.player_bullets.remove(bullet)
             elif bullet.rect.bottom < 0:
                 self.player_bullets.remove(bullet)
@@ -509,10 +618,17 @@ class GameModel:
     def update(self, dt, move_direction=0, shooting=False):
         self.elapsed += dt
         self.transition_timer = max(0, self.transition_timer - dt)
+        self.screen_shake = max(0, self.screen_shake - 20 * dt)
+        self.damage_flash = max(0, self.damage_flash - dt)
+        self.boss_flash = max(0, self.boss_flash - dt)
         for explosion in self.explosions[:]:
             explosion.update(dt)
             if explosion.timer >= explosion.duration:
                 self.explosions.remove(explosion)
+        for particle in self.particles[:]:
+            particle.update(dt)
+            if particle.timer >= particle.duration:
+                self.particles.remove(particle)
         self.sound_events.clear()
         self.combo_timer = max(0, self.combo_timer - dt)
         if self.combo_timer == 0:
@@ -521,12 +637,21 @@ class GameModel:
         if self.state == self.WAVE_COMPLETED:
             self.wave_transition_timer -= dt
             if self.wave_transition_timer <= 0:
-                self._set_state(self.PLAYING)
+                self._set_state(self.UPGRADES)
             return
         if self.state not in (self.PLAYING, self.BOSS_BATTLE):
             return
 
         self.player.update(dt, move_direction)
+        if move_direction and random.random() < 0.42:
+            self._spawn_particles(
+                self.player.rect.centerx - move_direction * 18,
+                self.player.rect.bottom - 5,
+                CYAN,
+                count=2,
+                speed=55,
+                size=2,
+            )
         if shooting and self.player.shot_cooldown <= 0:
             self.player_bullets.extend(self.player.shoot())
             self.sound_events.append("shoot")

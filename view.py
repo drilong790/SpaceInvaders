@@ -89,6 +89,8 @@ class GameView:
             pygame.draw.rect(self.screen, (100, 71, 23), enemy.rect.inflate(6, 6), border_radius=5)
         if enemy.kind == "elite":
             pygame.draw.circle(self.screen, (110, 30, 70), enemy.rect.center, 21, 2)
+        if enemy.kind == "sniper":
+            pygame.draw.circle(self.screen, (115, 70, 170), enemy.rect.center, 20, 2)
         if enemy.kind == "fast":
             pygame.draw.polygon(
                 self.screen,
@@ -114,9 +116,11 @@ class GameView:
                 (enemy.rect.x, enemy.rect.y - 5, round(32 * enemy.health / enemy.max_health), 3),
             )
 
-    def _draw_boss(self, boss):
+    def _draw_boss(self, boss, flash=0):
         x, y, width, height = boss.rect
         color = (190, 55, 110) if boss.phase == 3 else (135, 65, 190) if boss.phase == 2 else (95, 85, 200)
+        if flash > 0:
+            color = (255, 245, 190)
         pulse = int(10 * math.sin(boss.age * 8))
         points = [
             (x + width // 2, y - 8 - pulse),
@@ -154,10 +158,21 @@ class GameView:
             pygame.draw.rect(
                 self.screen,
                 health_color,
-                (health_box.x, health_box.y, round(health_box.width * model.player.health / 100), health_box.height),
+                (
+                    health_box.x,
+                    health_box.y,
+                    round(health_box.width * model.player.health / model.player.max_health),
+                    health_box.height,
+                ),
                 border_radius=5,
             )
         self._text("HULL", self.small_font, WHITE, (WIDTH - 215, 42))
+        self._text(
+            f"UPG  W{model.upgrade_levels['weapon']}  E{model.upgrade_levels['engine']}  H{model.upgrade_levels['hull']}",
+            self.small_font,
+            (160, 190, 220),
+            (24, 66),
+        )
         active = []
         labels = {
             "rapid_fire": "RAPID",
@@ -173,6 +188,10 @@ class GameView:
             self._text(f"COMBO x{model.multiplier}", self.small_font, YELLOW, (WIDTH // 2, HEIGHT - 50), True)
 
     def _draw_game(self, model):
+        if model.damage_flash > 0:
+            flash = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            flash.fill((255, 55, 95, round(120 * model.damage_flash / 0.18)))
+            self.screen.blit(flash, (0, 0))
         for block in model.barrier_blocks:
             pygame.draw.rect(self.screen, GREEN, block)
         for explosion in model.explosions:
@@ -198,12 +217,20 @@ class GameView:
             pygame.draw.circle(self.screen, color, powerup.rect.center, 13 + glow, 1)
             pygame.draw.circle(self.screen, color, powerup.rect.center, 10)
             self._text(symbol, self.small_font, BACKGROUND, powerup.rect.center, True)
+        for particle in model.particles:
+            progress = min(1, particle.timer / particle.duration)
+            size = max(1, round(particle.size * (1 - progress)))
+            pygame.draw.rect(
+                self.screen,
+                particle.color,
+                (round(particle.x), round(particle.y), size, size),
+            )
         for bullet in model.player_bullets + model.enemy_bullets:
             pygame.draw.rect(self.screen, bullet.color, bullet.rect, border_radius=4)
             if bullet.speed < 0 and bullet.rect.height > 20:
                 pygame.draw.rect(self.screen, (255, 255, 190), bullet.rect, 2, border_radius=4)
         if model.boss:
-            self._draw_boss(model.boss)
+            self._draw_boss(model.boss, model.boss_flash)
         self._draw_player(model.player, model.elapsed)
         self._draw_hud(model)
 
@@ -263,10 +290,46 @@ class GameView:
             "Build combos for up to a x5 score multiplier.",
             "Every fifth wave ends with an alien commander boss.",
             "Defeat the wave 10 boss to win.",
+            "Choose a permanent ship upgrade between waves.",
         )
         for index, line in enumerate(lines):
             self._text(line, self.body_font if index < 2 else self.small_font, WHITE, (WIDTH // 2, 250 + index * 48), True)
         self._text("ESC / ENTER BACK", self.small_font, (150, 170, 195), (WIDTH // 2, 620), True)
+
+    def _draw_upgrades(self, model):
+        self._text("SHIP UPGRADE", self.large_font, CYAN, (WIDTH // 2, 145), True)
+        self._text(
+            f"WAVE {model.wave} INCOMING  •  CHOOSE ONE PERMANENT UPGRADE",
+            self.small_font,
+            WHITE,
+            (WIDTH // 2, 205),
+            True,
+        )
+        upgrades = (
+            ("weapon", "PULSE CANNON", "Shoot faster", CYAN),
+            ("engine", "ION ENGINE", "Move faster", GREEN),
+            ("hull", "REINFORCED HULL", "Increase max health", PINK),
+        )
+        card_width, card_height, gap = 240, 230, 22
+        left = (WIDTH - (card_width * 3 + gap * 2)) // 2
+        for index, (key, title, description, color) in enumerate(upgrades):
+            level = model.upgrade_levels[key]
+            rect = pygame.Rect(left + index * (card_width + gap), 270, card_width, card_height)
+            selected = index == model.upgrade_index
+            pygame.draw.rect(self.screen, (15, 30, 53), rect, border_radius=12)
+            pygame.draw.rect(self.screen, color if selected else (55, 75, 100), rect, 2, border_radius=12)
+            self._text(f"{index + 1}", self.large_font, color, (rect.centerx, rect.y + 48), True)
+            self._text(title, self.small_font, WHITE, (rect.centerx, rect.y + 100), True)
+            self._text(description, self.small_font, (175, 195, 220), (rect.centerx, rect.y + 135), True)
+            level_text = "MAX LEVEL" if level >= 5 else f"LEVEL {level}  →  {level + 1}"
+            self._text(level_text, self.small_font, color, (rect.centerx, rect.y + 180), True)
+        self._text(
+            "PRESS 1 / 2 / 3 OR USE ← / → THEN ENTER",
+            self.small_font,
+            (150, 170, 195),
+            (WIDTH // 2, 570),
+            True,
+        )
 
     def _draw_overlay(self, title, subtitle, color):
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
@@ -276,6 +339,11 @@ class GameView:
         self._text(subtitle, self.body_font, WHITE, (WIDTH // 2, HEIGHT // 2 + 25), True)
 
     def draw(self, model):
+        display = self.screen
+        if model.screen_shake > 0:
+            frame = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            self.screen = frame
+
         self._draw_background(model)
         if model.state in (
             GameModel.PLAYING,
@@ -299,6 +367,8 @@ class GameView:
             self._draw_overlay("PAUSED", "ESC / P TO RESUME     ENTER TO MENU", YELLOW)
         elif model.state == GameModel.WAVE_COMPLETED:
             self._draw_overlay(f"WAVE {model.wave - 1} CLEAR", f"GET READY FOR WAVE {model.wave}", CYAN)
+        elif model.state == GameModel.UPGRADES:
+            self._draw_upgrades(model)
         elif model.state == GameModel.GAME_OVER:
             self._draw_overlay("GAME OVER", f"SCORE {model.score:06}     R RESTART     ENTER SAVE SCORE", PINK)
             prompt = "ENTER NAME: " + (model.player_name or "_")
@@ -315,3 +385,13 @@ class GameView:
             overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             overlay.fill((2, 4, 14, model.transition_alpha))
             self.screen.blit(overlay, (0, 0))
+
+        if model.screen_shake > 0:
+            shake = round(model.screen_shake)
+            offset = (
+                random.randint(-shake, shake),
+                random.randint(-shake, shake),
+            )
+            display.fill(BACKGROUND)
+            display.blit(frame, offset)
+            self.screen = display

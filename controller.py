@@ -89,6 +89,21 @@ class GameController:
                 pygame.K_SPACE,
             ):
                 self.model.wave_transition_timer = 0
+            elif state == GameModel.UPGRADES:
+                if event.key in (pygame.K_LEFT, pygame.K_a):
+                    self.model.upgrade_index = (self.model.upgrade_index - 1) % 3
+                    self._menu_sound()
+                elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                    self.model.upgrade_index = (self.model.upgrade_index + 1) % 3
+                    self._menu_sound()
+                elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                    self.model.choose_upgrade(
+                        ("weapon", "engine", "hull")[event.key - pygame.K_1]
+                    )
+                elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                    self.model.choose_upgrade(
+                        ("weapon", "engine", "hull")[self.model.upgrade_index]
+                    )
             elif state in (GameModel.GAME_OVER, GameModel.VICTORY):
                 if event.key == pygame.K_BACKSPACE:
                     self.model.player_name = self.model.player_name[:-1]
@@ -115,7 +130,7 @@ class GameController:
             active_state = getattr(self.model, "paused_from", GameModel.PLAYING)
         if active_state == GameModel.BOSS_BATTLE:
             music_state = "boss"
-        elif active_state in (GameModel.PLAYING, GameModel.WAVE_COMPLETED):
+        elif active_state in (GameModel.PLAYING, GameModel.WAVE_COMPLETED, GameModel.UPGRADES):
             music_state = "game"
         else:
             music_state = "menu"
